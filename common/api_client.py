@@ -1,6 +1,9 @@
 import json
+import logging
 import allure
 import requests
+
+logger = logging.getLogger(__name__)
 
 
 class ApiClient:
@@ -8,6 +11,10 @@ class ApiClient:
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.timeout = timeout
+        self.session = requests.Session()
+
+    def close(self):
+        self.session.close()
 
     def request(self, method: str, path: str, auth: bool = True, **kwargs):
         url = f"{self.base_url}{path}"
@@ -16,13 +23,14 @@ class ApiClient:
         if auth and self.token:
             headers["Authorization"] = f"Bearer {self.token}"
 
-        resp = requests.request(method, url, headers=headers, timeout=timeout, **kwargs)
+        resp = self.session.request(method, url, headers=headers, timeout=timeout, **kwargs)
+        elapsed_ms = round(resp.elapsed.total_seconds() * 1000, 1)
+        logger.info("%s %s -> %s (%.1fms)", method, path, resp.status_code, elapsed_ms)
 
         req_body = kwargs.get("json")
         if isinstance(req_body, dict) and "password" in req_body:
             req_body = {**req_body, "password": "****"}
 
-        elapsed_ms = round(resp.elapsed.total_seconds() * 1000, 1)
         detail = {
             "request": {"method": method, "url": url, "params": kwargs.get("params"), "json": req_body},
             "response": {"status_code": resp.status_code, "elapsed_ms": elapsed_ms, "body": resp.text},

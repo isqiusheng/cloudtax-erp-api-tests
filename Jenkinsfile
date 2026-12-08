@@ -1,3 +1,35 @@
+def runPytestContainer(String tag, String markerExpr, boolean allowEmpty = false) {
+    withEnv([
+        "STAGE_TAG=${tag}",
+        "MARKER_EXPR=${markerExpr}",
+        "ALLOW_EMPTY=${allowEmpty ? '1' : '0'}"
+    ]) {
+        sh '''
+          TEST_CONTAINER="erp-${STAGE_TAG}-${BUILD_NUMBER}"
+          TARGET_ENV="${ENV:-test}"
+          docker rm -f "${TEST_CONTAINER}" 2>/dev/null || true
+
+          TEST_EXIT=0
+          docker run --name "${TEST_CONTAINER}" \
+            --network "${SHARED_NET}" \
+            -e BASE_URL="${BASE_URL:-}" \
+            -e API_USER_PHONE \
+            -e API_USER_PWD \
+            "${TEST_IMAGE}" \
+            python -m pytest --env="${TARGET_ENV}" -m "${MARKER_EXPR}" --alluredir=/app/report/allure-raw || TEST_EXIT=$?
+
+          docker cp "${TEST_CONTAINER}:/app/report/allure-raw/." ./report/allure-raw/ || true
+          docker rm -f "${TEST_CONTAINER}" || true
+
+          if [ "${ALLOW_EMPTY}" = "1" ] && [ "${TEST_EXIT}" -eq 5 ]; then
+            echo "无额外需要补跑的用例（退出码 5），视为通过"
+            TEST_EXIT=0
+          fi
+          exit ${TEST_EXIT}
+        '''
+    }
+}
+
 pipeline {
     agent any
 
@@ -43,24 +75,9 @@ pipeline {
                 expression { (params.MARKER ?: 'smoke or regression') != 'regression' }
             }
             steps {
-                sh '''
-                  TEST_CONTAINER="erp-smoke-${BUILD_NUMBER}"
-                  TARGET_ENV="${ENV:-test}"
-                  docker rm -f "${TEST_CONTAINER}" 2>/dev/null || true
-
-                  TEST_EXIT=0
-                  docker run --name "${TEST_CONTAINER}" \
-                    --network "${SHARED_NET}" \
-                    -e BASE_URL="${BASE_URL:-}" \
-                    -e API_USER_PHONE \
-                    -e API_USER_PWD \
-                    "${TEST_IMAGE}" \
-                    python -m pytest --env="${TARGET_ENV}" -m smoke --alluredir=/app/report/allure-raw || TEST_EXIT=$?
-
-                  docker cp "${TEST_CONTAINER}:/app/report/allure-raw/." ./report/allure-raw/ || true
-                  docker rm -f "${TEST_CONTAINER}" || true
-                  exit ${TEST_EXIT}
-                '''
+                script {
+                    runPytestContainer('smoke', 'smoke', false)
+                }
             }
         }
 
@@ -69,35 +86,11 @@ pipeline {
                 expression { (params.MARKER ?: 'smoke or regression') != 'smoke' }
             }
             steps {
-                sh '''
-                  TEST_CONTAINER="erp-reg-${BUILD_NUMBER}"
-                  TARGET_ENV="${ENV:-test}"
-                  TARGET_MARKER="${MARKER:-smoke or regression}"
-                  if [ "${TARGET_MARKER}" = "smoke or regression" ]; then
-                    RUN_EXPR="regression and not smoke"
-                  else
-                    RUN_EXPR="${TARGET_MARKER}"
-                  fi
-
-                  docker rm -f "${TEST_CONTAINER}" 2>/dev/null || true
-
-                  TEST_EXIT=0
-                  docker run --name "${TEST_CONTAINER}" \
-                    --network "${SHARED_NET}" \
-                    -e BASE_URL="${BASE_URL:-}" \
-                    -e API_USER_PHONE \
-                    -e API_USER_PWD \
-                    "${TEST_IMAGE}" \
-                    python -m pytest --env="${TARGET_ENV}" -m "${RUN_EXPR}" --alluredir=/app/report/allure-raw || TEST_EXIT=$?
-
-                  docker cp "${TEST_CONTAINER}:/app/report/allure-raw/." ./report/allure-raw/ || true
-                  docker rm -f "${TEST_CONTAINER}" || true
-
-                  if [ "${TEST_EXIT}" -eq 5 ]; then
-                    TEST_EXIT=0
-                  fi
-                  exit ${TEST_EXIT}
-                '''
+                script {
+                    def target = params.MARKER ?: 'smoke or regression'
+                    def expr = (target == 'smoke or regression') ? 'regression and not smoke' : target
+                    runPytestContainer('reg', expr, true)
+                }
             }
         }
     }

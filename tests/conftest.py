@@ -42,7 +42,9 @@ def user_creds():
 
 @pytest.fixture(scope="session")
 def anon_client(env_config):
-    return ApiClient(env_config["base_url"], timeout=env_config["timeout"])
+    client = ApiClient(env_config["base_url"], timeout=env_config["timeout"])
+    yield client
+    client.close()
 
 
 @pytest.fixture(scope="session")
@@ -51,7 +53,8 @@ def auth_client(env_config, user_creds):
     resp = AuthApi(client).login(user_creds["phone"], user_creds["password"])
     data = assert_ok(resp, expected_status=200)
     client.token = data["token"]
-    return client
+    yield client
+    client.close()
 
 
 @pytest.fixture(scope="session")
