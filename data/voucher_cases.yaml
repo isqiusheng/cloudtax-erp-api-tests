@@ -1,0 +1,64 @@
+create_cases:
+  - id: decimal_0_1_plus_0_2
+    title: "精度校验：0.10 + 0.20 == 0.30 无浮点误差"
+    summary: "Decimal 精度测试"
+    entries:
+      - { subject: "6602 管理费用", debit: "0.10", credit: 0 }
+      - { subject: "6401 主营业务成本", debit: "0.20", credit: 0 }
+      - { subject: "1002 银行存款", debit: 0, credit: "0.30" }
+    expected_status: 201
+    expected_total: "0.30"
+
+  - id: large_amount_balanced
+    title: "正向校验：大额多行分录借贷平衡保存成功"
+    summary: "大额销售确认收入与销项税"
+    entries:
+      - { subject: "1122 应收账款", debit: "123456.78", credit: 0 }
+      - { subject: "6001 主营业务收入", debit: 0, credit: "109253.79" }
+      - { subject: "222102 应交税费-应交增值税(销项税额)", debit: 0, credit: "14202.99" }
+    expected_status: 201
+    expected_total: "123456.78"
+
+  - id: unbalanced_one_cent
+    title: "异常拦截：借贷不平差额 0.01 元禁止保存"
+    summary: "借贷不平测试"
+    entries:
+      - { subject: "6602 管理费用", debit: "1000.00", credit: 0 }
+      - { subject: "1002 银行存款", debit: 0, credit: "999.99" }
+    expected_status: 400
+    expected_msg: ["借贷不平衡", "0.01"]
+
+  - id: single_entry_blocked
+    title: "异常拦截：仅 1 条分录禁止保存"
+    summary: "单条分录测试"
+    entries:
+      - { subject: "6602 管理费用", debit: "500.00", credit: 0 }
+    expected_status: 400
+    expected_msg: ["至少需要 2 条分录"]
+
+  - id: both_debit_and_credit
+    title: "异常拦截：同一分录行同时填借贷金额"
+    summary: "同填借贷测试"
+    entries:
+      - { subject: "6602 管理费用", debit: "100.00", credit: "100.00" }
+      - { subject: "1002 银行存款", debit: 0, credit: "100.00" }
+    expected_status: 400
+    expected_msg: ["不能同时填写借方和贷方"]
+
+  - id: negative_amount
+    title: "异常拦截：分录金额为负数"
+    summary: "负数金额测试"
+    entries:
+      - { subject: "6602 管理费用", debit: "-100.00", credit: 0 }
+      - { subject: "1002 银行存款", debit: 0, credit: "-100.00" }
+    expected_status: 400
+    expected_msg: ["不能为负数"]
+
+  - id: missing_subject
+    title: "异常拦截：未选择会计科目"
+    summary: "空科目测试"
+    entries:
+      - { subject: "", debit: "100.00", credit: 0 }
+      - { subject: "1002 银行存款", debit: 0, credit: "100.00" }
+    expected_status: 400
+    expected_msg: ["未选择会计科目"]

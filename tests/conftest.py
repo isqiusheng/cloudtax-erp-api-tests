@@ -1,12 +1,35 @@
 import os
 import uuid
 import pytest
+from api.auth_api import AuthApi
+from api.invoice_tax_api import InvoiceApi, TaxApi
+from api.voucher_api import VoucherApi
 from common.api_client import ApiClient
+from common.assertions import assert_ok
+from common.data_loader import load_yaml
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--env",
+        action="store",
+        default=os.getenv("TEST_ENV", "test"),
+        help="目标环境：local / dev / test / staging",
+    )
 
 
 @pytest.fixture(scope="session")
-def base_url():
-    return os.getenv("BASE_URL", "http://127.0.0.1:5001").rstrip("/")
+def env_config(request):
+    env_name = request.config.getoption("--env")
+    all_envs = load_yaml("config/env.yaml")
+    if env_name not in all_envs:
+        raise ValueError(f"未知环境 '{env_name}'，可选：{list(all_envs.keys())}")
+    cfg = dict(all_envs[env_name])
+    cfg["env"] = env_name
+    override_url = os.getenv("BASE_URL", "").strip()
+    if override_url:
+        cfg["base_url"] = override_url
+    return cfg
 
 
 @pytest.fixture(scope="session")
@@ -18,17 +41,37 @@ def user_creds():
 
 
 @pytest.fixture(scope="session")
-def anon_client(base_url):
-    return ApiClient(base_url)
+def anon_client(env_config):
+    return ApiClient(env_config["base_url"], timeout=env_config["timeout"])
 
 
 @pytest.fixture(scope="session")
-def auth_client(base_url, user_creds):
-    client = ApiClient(base_url)
-    resp = client.request("POST", "/api/login", auth=False, json=user_creds)
-    assert resp.status_code == 200, f"登录失败: {resp.text}"
-    client.token = resp.json()["token"]
+def auth_client(env_config, user_creds):
+    client = ApiClient(env_config["base_url"], timeout=env_config["timeout"])
+    resp = AuthApi(client).login(user_creds["phone"], user_creds["password"])
+    data = assert_ok(resp, expected_status=200)
+    client.token = data["token"]
     return client
+
+
+@pytest.fixture(scope="session")
+def auth_api(anon_client):
+    return AuthApi(anon_client)
+
+
+@pytest.fixture(scope="session")
+def voucher_api(auth_client):
+    return VoucherApi(auth_client)
+
+
+@pytest.fixture(scope="session")
+def invoice_api(auth_client):
+    return InvoiceApi(auth_client)
+
+
+@pytest.fixture(scope="session")
+def tax_api(auth_client):
+    return TaxApi(auth_client)
 
 
 @pytest.fixture

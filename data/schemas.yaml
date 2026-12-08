@@ -1,0 +1,142 @@
+health:
+  type: object
+  required: [status, service]
+  properties:
+    status: { type: string, enum: ["ok"] }
+    service: { type: string, minLength: 1 }
+
+login:
+  type: object
+  required: [code, msg, token, phone, user_name]
+  properties:
+    code: { type: integer, enum: [0] }
+    msg: { type: string }
+    token: { type: string, minLength: 1 }
+    phone: { type: string, minLength: 1 }
+    user_name: { type: string, minLength: 1 }
+
+voucher:
+  type: object
+  required:
+    - id
+    - company_id
+    - period
+    - voucher_no
+    - voucher_type
+    - date
+    - summary
+    - status
+    - creator
+    - auditor
+    - entries
+    - total_debit
+    - total_credit
+  properties:
+    id: { type: integer, minimum: 1 }
+    company_id: { type: string }
+    period: { type: string }
+    voucher_no: { type: string, minLength: 1 }
+    voucher_type: { type: string, enum: ["记", "收", "付", "转"] }
+    date: { type: string }
+    summary: { type: string }
+    status: { type: string, enum: ["草稿", "已审核", "已过账", "已作废"] }
+    creator: { type: string }
+    auditor: { type: string }
+    total_debit: { type: number, minimum: 0 }
+    total_credit: { type: number, minimum: 0 }
+    entries:
+      type: array
+      minItems: 2
+      items:
+        type: object
+        required: [summary, subject, debit, credit]
+        properties:
+          summary: { type: string }
+          subject: { type: string, minLength: 1 }
+          debit: { type: number, minimum: 0 }
+          credit: { type: number, minimum: 0 }
+
+invoice:
+  type: object
+  required:
+    - id
+    - company_id
+    - period
+    - invoice_no
+    - direction
+    - invoice_type
+    - counterparty
+    - date
+    - amount
+    - tax_rate
+    - tax
+    - total
+    - status
+    - voucher_no
+  properties:
+    id: { type: integer, minimum: 1 }
+    company_id: { type: string }
+    period: { type: string }
+    invoice_no: { type: string, minLength: 1 }
+    direction: { type: string, enum: ["output", "input"] }
+    invoice_type: { type: string }
+    counterparty: { type: string, minLength: 1 }
+    date: { type: string }
+    amount: { type: number, exclusiveMinimum: 0 }
+    tax_rate: { type: number, minimum: 0, maximum: 0.2 }
+    tax: { type: number, minimum: 0 }
+    total: { type: number, exclusiveMinimum: 0 }
+    status: { type: string, enum: ["已开具", "待认证", "已认证", "已红冲"] }
+    voucher_no: { type: string }
+
+tax_summary:
+  type: object
+  required:
+    - company
+    - period
+    - output_amount
+    - output_tax
+    - input_tax_certified
+    - input_tax_pending
+    - vat_payable
+    - vat_credit
+    - urban_tax
+    - edu_tax
+    - local_edu_tax
+    - total_tax
+    - tax_burden_rate
+    - voucher_total
+    - voucher_draft
+    - invoice_total
+    - invoice_pending_cert
+    - declared
+    - receipt_no
+    - declared_at
+  properties:
+    company:
+      type: object
+      required: [id, name, tax_type, tax_id]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        tax_type: { type: string }
+        tax_id: { type: string }
+    period: { type: string }
+    output_amount: { type: number, minimum: 0 }
+    output_tax: { type: number, minimum: 0 }
+    input_tax_certified: { type: number, minimum: 0 }
+    input_tax_pending: { type: number, minimum: 0 }
+    vat_payable: { type: number, minimum: 0 }
+    vat_credit: { type: number, minimum: 0 }
+    urban_tax: { type: number, minimum: 0 }
+    edu_tax: { type: number, minimum: 0 }
+    local_edu_tax: { type: number, minimum: 0 }
+    total_tax: { type: number, minimum: 0 }
+    tax_burden_rate: { type: number, minimum: 0 }
+    voucher_total: { type: integer, minimum: 0 }
+    voucher_draft: { type: integer, minimum: 0 }
+    invoice_total: { type: integer, minimum: 0 }
+    invoice_pending_cert: { type: integer, minimum: 0 }
+    declared: { type: boolean }
+    receipt_no: { type: string }
+    declared_at: { type: string }

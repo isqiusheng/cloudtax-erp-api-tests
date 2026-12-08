@@ -1,3 +1,5 @@
-pytest
-requests
-allure-pytest
+pytest==8.3.3
+requests==2.32.3
+allure-pytest==2.13.5
+PyYAML==6.0.2
+jsonschema==4.23.0

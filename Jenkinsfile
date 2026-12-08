@@ -8,9 +8,10 @@ pipeline {
     }
 
     parameters {
-        string(name: 'BASE_URL', defaultValue: 'http://cloudtax-erp-test:5000', description: '待测 ERP 服务地址')
-        choice(name: 'MARKER', choices: ['smoke or regression', 'smoke', 'regression'], description: '执行范围：冒烟+全量(12条) / 仅冒烟(4条) / 仅回归(8条)')
-        booleanParam(name: 'NOTIFY_ON_FAIL_ONLY', defaultValue: false, description: '仅失败时发送钉钉通知（防告警疲劳）')
+        choice(name: 'ENV', choices: ['test', 'dev', 'staging'], description: '目标环境（读取 config/env.yaml）')
+        string(name: 'BASE_URL', defaultValue: '', description: '可选：覆盖服务地址（留空则按 ENV 读取 config/env.yaml）')
+        choice(name: 'MARKER', choices: ['smoke or regression', 'smoke', 'regression'], description: '执行范围：冒烟+全量(28条) / 仅冒烟(4条) / 仅回归(24条)')
+        booleanParam(name: 'NOTIFY_ON_FAIL_ONLY', defaultValue: false, description: '仅失败时发送钉钉通知（默认成败都推送）')
     }
 
     environment {
@@ -44,17 +45,17 @@ pipeline {
             steps {
                 sh '''
                   TEST_CONTAINER="erp-smoke-${BUILD_NUMBER}"
-                  TARGET_URL="${BASE_URL:-http://cloudtax-erp-test:5000}"
+                  TARGET_ENV="${ENV:-test}"
                   docker rm -f "${TEST_CONTAINER}" 2>/dev/null || true
 
                   TEST_EXIT=0
                   docker run --name "${TEST_CONTAINER}" \
                     --network "${SHARED_NET}" \
-                    -e BASE_URL="${TARGET_URL}" \
+                    -e BASE_URL="${BASE_URL:-}" \
                     -e API_USER_PHONE \
                     -e API_USER_PWD \
                     "${TEST_IMAGE}" \
-                    python -m pytest -m smoke --alluredir=/app/report/allure-raw || TEST_EXIT=$?
+                    python -m pytest --env="${TARGET_ENV}" -m smoke --alluredir=/app/report/allure-raw || TEST_EXIT=$?
 
                   docker cp "${TEST_CONTAINER}:/app/report/allure-raw/." ./report/allure-raw/ || true
                   docker rm -f "${TEST_CONTAINER}" || true
@@ -70,7 +71,7 @@ pipeline {
             steps {
                 sh '''
                   TEST_CONTAINER="erp-reg-${BUILD_NUMBER}"
-                  TARGET_URL="${BASE_URL:-http://cloudtax-erp-test:5000}"
+                  TARGET_ENV="${ENV:-test}"
                   TARGET_MARKER="${MARKER:-smoke or regression}"
                   if [ "${TARGET_MARKER}" = "smoke or regression" ]; then
                     RUN_EXPR="regression and not smoke"
@@ -83,11 +84,11 @@ pipeline {
                   TEST_EXIT=0
                   docker run --name "${TEST_CONTAINER}" \
                     --network "${SHARED_NET}" \
-                    -e BASE_URL="${TARGET_URL}" \
+                    -e BASE_URL="${BASE_URL:-}" \
                     -e API_USER_PHONE \
                     -e API_USER_PWD \
                     "${TEST_IMAGE}" \
-                    python -m pytest -m "${RUN_EXPR}" --alluredir=/app/report/allure-raw || TEST_EXIT=$?
+                    python -m pytest --env="${TARGET_ENV}" -m "${RUN_EXPR}" --alluredir=/app/report/allure-raw || TEST_EXIT=$?
 
                   docker cp "${TEST_CONTAINER}:/app/report/allure-raw/." ./report/allure-raw/ || true
                   docker rm -f "${TEST_CONTAINER}" || true

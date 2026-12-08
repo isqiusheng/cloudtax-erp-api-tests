@@ -1,98 +1,147 @@
 import allure
 import pytest
+from common.assertions import assert_error, assert_fields_diff, assert_ok, assert_schema
+from common.data_loader import load_yaml
+
+INV_DATA = load_yaml("data/invoice_cases.yaml")
+TAX_CALC_CASES = INV_DATA["tax_calc_cases"]
+INVALID_INV_CASES = INV_DATA["invalid_cases"]
 
 
 @allure.feature("发票与税务")
-@allure.title("查询当期增值税申报汇总数据")
+@allure.title("查询当期增值税申报汇总并校验完整 Schema 契约")
 @pytest.mark.smoke
-def test_tax_summary_smoke(anon_client):
-    resp = anon_client.request("GET", "/api/tax/summary", auth=False, params={"company": "c1", "period": "2026-12"})
-    summary = resp.json()["summary"]
-    assert resp.status_code == 200
-    for field in ("output_amount", "output_tax", "input_tax_certified", "vat_payable", "total_tax"):
-        assert field in summary
+def test_tax_summary_smoke(tax_api, env_config):
+    resp = tax_api.summary(company="c1", period="2026-12")
+    summary = assert_ok(resp, expected_status=200, max_seconds=env_config["max_response_seconds"])["summary"]
+    assert_schema(summary, "tax_summary")
 
 
 @allure.feature("发票与税务")
-@allure.title("数电票四舍五入算税 + 一键生凭证 + 防重 + 红冲剔除")
 @pytest.mark.regression
-def test_invoice_calc_voucher_and_red_flush(auth_client, isolated_period):
-    with allure.step("1. 录入销项专票 100.05 * 13% = 13.0065 → 13.01"):
-        r = auth_client.request("POST", "/api/invoices", json={
-            "company_id": "c1",
-            "period": isolated_period,
-            "direction": "output",
-            "invoice_type": "数电专票",
-            "counterparty": "自动化测试客户有限公司",
-            "amount": "100.05",
-            "tax_rate": "0.13",
-        })
-        assert r.status_code == 201
-        inv = r.json()["invoice"]
-        assert inv["tax"] == 13.01
-        assert inv["total"] == 113.06
+@pytest.mark.parametrize("case", TAX_CALC_CASES, ids=[c["id"] for c in TAX_CALC_CASES])
+def test_invoice_tax_calc_ddt(invoice_api, isolated_period, case):
+    allure.dynamic.title(case["title"])
+    resp = invoice_api.create({
+        "company_id": case["company_id"],
+        "period": isolated_period,
+        "direction": case["direction"],
+        "invoice_type": case["invoice_type"],
+        "counterparty": case["counterparty"],
+        "amount": case["amount"],
+        "tax_rate": case["tax_rate"],
+    })
+    inv = assert_ok(resp, expected_status=201)["invoice"]
+    assert_schema(inv, "invoice")
+    assert_fields_diff(
+        inv,
+        {
+            "tax": case["expected_tax"],
+            "total": case["expected_total"],
+            "status": case["expected_status_text"],
+        },
+        money_fields=("tax", "total"),
+    )
+
+
+@allure.feature("发票与税务")
+@pytest.mark.regression
+@pytest.mark.parametrize("case", INVALID_INV_CASES, ids=[c["id"] for c in INVALID_INV_CASES])
+def test_invoice_invalid_ddt(invoice_api, isolated_period, case):
+    allure.dynamic.title(case["title"])
+    payload = {"company_id": "c1", "period": isolated_period, **case["payload"]}
+    resp = invoice_api.create(payload)
+    assert_error(resp, expected_status=400, contains_msg=case["expected_msg"])
+
+
+@allure.feature("发票与税务")
+@allure.title("数电票一键生凭证 + 防重 + 红冲剔除销项税")
+@pytest.mark.regression
+def test_invoice_generate_voucher_and_red_flush(invoice_api, tax_api, isolated_period):
+    with allure.step("1. 录入销项专票 100.05（13%）"):
+        inv = assert_ok(
+            invoice_api.create({
+                "company_id": "c1",
+                "period": isolated_period,
+                "direction": "output",
+                "invoice_type": "数电专票",
+                "counterparty": "自动化测试客户有限公司",
+                "amount": "100.05",
+                "tax_rate": "0.13",
+            }),
+            expected_status=201,
+        )["invoice"]
         iid = inv["id"]
 
     with allure.step("2. 一键生成借贷平衡凭证，且禁止重复生成"):
-        g1 = auth_client.request("POST", f"/api/invoices/{iid}/generate-voucher")
-        assert g1.status_code == 201
-        v = g1.json()["voucher"]
-        assert v["total_debit"] == 113.06
-        assert v["total_credit"] == 113.06
-
-        g2 = auth_client.request("POST", f"/api/invoices/{iid}/generate-voucher")
-        assert g2.status_code == 400
+        v = assert_ok(invoice_api.generate_voucher(iid), expected_status=201)["voucher"]
+        assert_schema(v, "voucher")
+        assert_fields_diff(
+            v,
+            {"total_debit": "113.06", "total_credit": "113.06", "status": "草稿"},
+            money_fields=("total_debit", "total_credit"),
+        )
+        assert_error(invoice_api.generate_voucher(iid), expected_status=400, contains_msg="已生成凭证")
 
     with allure.step("3. 红冲发票后当期销项税额归零"):
-        rf = auth_client.request("POST", f"/api/invoices/{iid}/red-flush")
-        assert rf.status_code == 200
-        assert rf.json()["invoice"]["status"] == "已红冲"
-        summary = auth_client.request("GET", "/api/tax/summary", params={"company": "c1", "period": isolated_period}).json()["summary"]
-        assert summary["output_tax"] == 0.0
+        rf = assert_ok(invoice_api.red_flush(iid))["invoice"]
+        assert rf["status"] == "已红冲"
+        summary = assert_ok(tax_api.summary("c1", isolated_period))["summary"]
+        assert_fields_diff(summary, {"output_tax": "0.00", "vat_payable": "0.00"}, money_fields=("output_tax", "vat_payable"))
 
 
 @allure.feature("发票与税务")
-@allure.title("业财税联动：进项认证后自动抵扣增值税及附加税费")
+@allure.title("业财税联动：进项认证抵扣增值税及全部附加税费（多字段 Diff）")
 @pytest.mark.regression
-def test_input_certify_reduces_vat_and_surtax(auth_client, isolated_period):
-    with allure.step("1. 录入销项 10000(13%, 税1300) 与待认证进项 2000(13%, 税260)"):
-        auth_client.request("POST", "/api/invoices", json={
+def test_input_certify_reduces_vat_and_surtax(invoice_api, tax_api, isolated_period):
+    with allure.step("1. 录入销项 10000(13%) 与待认证进项 2000(13%)"):
+        assert_ok(invoice_api.create({
             "company_id": "c1", "period": isolated_period, "direction": "output",
             "counterparty": "甲客户", "amount": "10000", "tax_rate": "0.13",
-        })
-        in_resp = auth_client.request("POST", "/api/invoices", json={
+        }), expected_status=201)
+        in_id = assert_ok(invoice_api.create({
             "company_id": "c1", "period": isolated_period, "direction": "input",
             "counterparty": "乙供应商", "amount": "2000", "tax_rate": "0.13",
-        })
-        in_id = in_resp.json()["invoice"]["id"]
+        }), expected_status=201)["invoice"]["id"]
 
-    with allure.step("2. 认证前：应纳增值税 1300，待认证 260"):
-        s1 = auth_client.request("GET", "/api/tax/summary", params={"company": "c1", "period": isolated_period}).json()["summary"]
-        assert s1["vat_payable"] == 1300.0
-        assert s1["input_tax_pending"] == 260.0
+    with allure.step("2. 认证前汇总校验"):
+        s1 = assert_ok(tax_api.summary("c1", isolated_period))["summary"]
+        assert_fields_diff(
+            s1,
+            {"output_tax": "1300.00", "input_tax_pending": "260.00", "input_tax_certified": "0.00", "vat_payable": "1300.00"},
+            money_fields=("output_tax", "input_tax_pending", "input_tax_certified", "vat_payable"),
+        )
 
-    with allure.step("3. 勾选认证后：应纳增值税 1040，含附加税费合计 1164.80"):
-        c = auth_client.request("POST", f"/api/invoices/{in_id}/certify")
-        assert c.status_code == 200
-        s2 = auth_client.request("GET", "/api/tax/summary", params={"company": "c1", "period": isolated_period}).json()["summary"]
-        assert s2["input_tax_certified"] == 260.0
-        assert s2["vat_payable"] == 1040.0
-        assert s2["urban_tax"] == 72.8
-        assert s2["edu_tax"] == 31.2
-        assert s2["local_edu_tax"] == 20.8
-        assert s2["total_tax"] == 1164.8
+    with allure.step("3. 勾选认证后全量税表字段 Diff 校验"):
+        assert_ok(invoice_api.certify(in_id))
+        s2 = assert_ok(tax_api.summary("c1", isolated_period))["summary"]
+        assert_schema(s2, "tax_summary")
+        assert_fields_diff(
+            s2,
+            {
+                "input_tax_certified": "260.00",
+                "input_tax_pending": "0.00",
+                "vat_payable": "1040.00",
+                "vat_credit": "0.00",
+                "urban_tax": "72.80",
+                "edu_tax": "31.20",
+                "local_edu_tax": "20.80",
+                "total_tax": "1164.80",
+            },
+            money_fields=(
+                "input_tax_certified", "input_tax_pending", "vat_payable",
+                "vat_credit", "urban_tax", "edu_tax", "local_edu_tax", "total_tax",
+            ),
+        )
 
 
 @allure.feature("发票与税务")
 @allure.title("增值税申报生成回执号且禁止重复申报")
 @pytest.mark.regression
-def test_tax_declare_and_prevent_duplicate(auth_client, isolated_period):
-    r1 = auth_client.request("POST", "/api/tax/declare", json={"company_id": "c1", "period": isolated_period})
-    assert r1.status_code == 200
-    s = r1.json()["summary"]
+def test_tax_declare_and_prevent_duplicate(tax_api, isolated_period):
+    s = assert_ok(tax_api.declare("c1", isolated_period))["summary"]
+    assert_schema(s, "tax_summary")
     assert s["declared"] is True
     assert s["receipt_no"].startswith("VAT-")
 
-    r2 = auth_client.request("POST", "/api/tax/declare", json={"company_id": "c1", "period": isolated_period})
-    assert r2.status_code == 400
-    assert "请勿重复提交" in r2.json()["msg"]
+    assert_error(tax_api.declare("c1", isolated_period), expected_status=400, contains_msg="请勿重复提交")

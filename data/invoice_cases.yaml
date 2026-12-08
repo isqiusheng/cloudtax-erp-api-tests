@@ -1,0 +1,98 @@
+tax_calc_cases:
+  - id: rate_13_round_up
+    title: "13% 税率算税：100.05 × 13% = 13.0065 → 13.01"
+    company_id: "c1"
+    direction: "output"
+    invoice_type: "数电专票"
+    counterparty: "测试客户A"
+    amount: "100.05"
+    tax_rate: "0.13"
+    expected_tax: "13.01"
+    expected_total: "113.06"
+    expected_status_text: "已开具"
+
+  - id: rate_13_half_up
+    title: "13% 严格四舍五入(ROUND_HALF_UP)：10.50 × 13% = 1.365 → 1.37"
+    company_id: "c1"
+    direction: "output"
+    invoice_type: "数电专票"
+    counterparty: "测试客户B"
+    amount: "10.50"
+    tax_rate: "0.13"
+    expected_tax: "1.37"
+    expected_total: "11.87"
+    expected_status_text: "已开具"
+
+  - id: rate_9_transport
+    title: "9% 税率进项专票：1000.00 → 税 90.00，初始状态待认证"
+    company_id: "c1"
+    direction: "input"
+    invoice_type: "数电专票"
+    counterparty: "物流供应商"
+    amount: "1000.00"
+    tax_rate: "0.09"
+    expected_tax: "90.00"
+    expected_total: "1090.00"
+    expected_status_text: "待认证"
+
+  - id: rate_6_service
+    title: "6% 现代服务销项：5000.00 → 税 300.00"
+    company_id: "c1"
+    direction: "output"
+    invoice_type: "数电专票"
+    counterparty: "软件服务客户"
+    amount: "5000.00"
+    tax_rate: "0.06"
+    expected_tax: "300.00"
+    expected_total: "5300.00"
+    expected_status_text: "已开具"
+
+  - id: rate_1_small_scale
+    title: "小规模纳税人 1% 征收率：50000.00 → 税 500.00"
+    company_id: "c2"
+    direction: "output"
+    invoice_type: "数电普票"
+    counterparty: "小规模客户"
+    amount: "50000.00"
+    tax_rate: "0.01"
+    expected_tax: "500.00"
+    expected_total: "50500.00"
+    expected_status_text: "已开具"
+
+  - id: rate_0_exempt
+    title: "0% 免税发票：888.88 → 税 0.00"
+    company_id: "c1"
+    direction: "output"
+    invoice_type: "数电普票"
+    counterparty: "免税业务客户"
+    amount: "888.88"
+    tax_rate: "0"
+    expected_tax: "0.00"
+    expected_total: "888.88"
+    expected_status_text: "已开具"
+
+invalid_cases:
+  - id: empty_counterparty
+    title: "异常拦截：往来单位为空"
+    payload: { direction: "output", counterparty: "", amount: "100", tax_rate: "0.13" }
+    expected_msg: "往来单位名称不能为空"
+
+  - id: zero_amount
+    title: "异常拦截：不含税金额为 0"
+    payload: { direction: "output", counterparty: "测试公司", amount: "0", tax_rate: "0.13" }
+    expected_msg: "不含税金额必须大于 0"
+
+  - id: negative_amount
+    title: "异常拦截：不含税金额为负数"
+    payload: { direction: "output", counterparty: "测试公司", amount: "-50", tax_rate: "0.13" }
+    expected_msg: "不含税金额必须大于 0"
+
+  - id: rate_out_of_range
+    title: "异常拦截：税率 25% 超出合理范围"
+    payload: { direction: "output", counterparty: "测试公司", amount: "100", tax_rate: "0.25" }
+    expected_msg: "税率超出合理范围"
+
+  - id: invalid_direction
+    title: "异常拦截：非法发票方向"
+    payload: { direction: "other", counterparty: "测试公司", amount: "100", tax_rate: "0.13" }
+    expected_msg: "发票方向不合法"
