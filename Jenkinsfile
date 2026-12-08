@@ -10,11 +10,13 @@ pipeline {
     parameters {
         string(name: 'BASE_URL', defaultValue: 'http://cloudtax-erp-test:5000', description: '待测 ERP 服务地址')
         choice(name: 'MARKER', choices: ['smoke or regression', 'smoke', 'regression'], description: '执行范围：冒烟+全量(12条) / 仅冒烟(4条) / 仅回归(8条)')
+        booleanParam(name: 'NOTIFY_ON_FAIL_ONLY', defaultValue: false, description: '仅失败时发送钉钉通知（防告警疲劳）')
     }
 
     environment {
         API_USER_PHONE   = credentials('user-center-phone')
         API_USER_PWD     = credentials('user-center-password')
+        DINGTALK_WEBHOOK = credentials('dingtalk-webhook')
         PYTHONIOENCODING = 'utf-8'
         TEST_IMAGE       = "erp-api-test:${BUILD_NUMBER}"
         SHARED_NET       = 'erp-test-net'
@@ -107,6 +109,33 @@ pipeline {
                 results: [[path: 'report/allure-raw']]
             ])
             archiveArtifacts artifacts: 'report/**', allowEmptyArchive: true
+
+            script {
+                def result = currentBuild.currentResult ?: 'UNKNOWN'
+                def shouldNotify = !(params.NOTIFY_ON_FAIL_ONLY == true && result == 'SUCCESS')
+                if (shouldNotify) {
+                    withEnv([
+                        "BUILD_RESULT=${result}",
+                        "BUILD_DURATION=${currentBuild.durationString.replace(' and counting', '')}"
+                    ]) {
+                        sh '''
+                          if [ -d report/allure-raw ]; then
+                            tar -cf - -C report/allure-raw . | docker run --rm -i \
+                              -e DINGTALK_WEBHOOK \
+                              -e JOB_NAME \
+                              -e BUILD_NUMBER \
+                              -e BUILD_URL \
+                              -e BUILD_RESULT \
+                              -e BUILD_DURATION \
+                              -e TARGET_MARKER="${MARKER:-smoke or regression}" \
+                              "${TEST_IMAGE}" \
+                              python scripts/notify_dingtalk.py || true
+                          fi
+                        '''
+                    }
+                }
+            }
+
             sh 'docker rmi -f "${TEST_IMAGE}" 2>/dev/null || true'
             echo "本次测试构建：${currentBuild.currentResult}，耗时 ${currentBuild.durationString}"
         }

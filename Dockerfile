@@ -6,4 +6,5 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY pytest.ini .
 COPY common ./common
 COPY tests ./tests
+COPY scripts ./scripts
 CMD ["python", "-m", "pytest"]
