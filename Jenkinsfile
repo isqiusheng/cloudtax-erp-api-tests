@@ -8,17 +8,16 @@ pipeline {
     }
 
     parameters {
-        choice(name: 'MARKER', choices: ['smoke', 'smoke or regression', 'regression'], description: '执行范围：仅冒烟(3条) / 冒烟+全量(7条) / 仅回归(4条)')
+        string(name: 'BASE_URL', defaultValue: 'http://cloudtax-erp-test:5000', description: '待测 ERP 服务地址')
+        choice(name: 'MARKER', choices: ['smoke or regression', 'smoke', 'regression'], description: '执行范围：冒烟+全量(12条) / 仅冒烟(4条) / 仅回归(8条)')
     }
 
     environment {
         API_USER_PHONE   = credentials('user-center-phone')
         API_USER_PWD     = credentials('user-center-password')
         PYTHONIOENCODING = 'utf-8'
-        APP_IMAGE        = "shop-app:${BUILD_NUMBER}"
-        TEST_IMAGE       = "shop-test:${BUILD_NUMBER}"
-        APP_CONTAINER    = "shop-app-${BUILD_NUMBER}"
-        NET_NAME         = "shop-net-${BUILD_NUMBER}"
+        TEST_IMAGE       = "erp-api-test:${BUILD_NUMBER}"
+        SHARED_NET       = 'erp-test-net'
     }
 
     triggers {
@@ -26,62 +25,30 @@ pipeline {
     }
 
     stages {
-        stage('构建镜像') {
+        stage('构建测试镜像') {
             steps {
                 sh '''
                   rm -rf report && mkdir -p report/allure-raw
-                  docker build -f app/Dockerfile -t "${APP_IMAGE}" -t shop-app:latest ./app
-                  docker build -f Dockerfile.test -t "${TEST_IMAGE}" -t shop-test:latest .
-                '''
-            }
-        }
-
-        stage('启动被测网站') {
-            steps {
-                sh '''
-                  docker rm -f "${APP_CONTAINER}" 2>/dev/null || true
-                  docker network rm "${NET_NAME}" 2>/dev/null || true
-                  docker network create "${NET_NAME}"
-
-                  docker run -d \
-                    --name "${APP_CONTAINER}" \
-                    --network "${NET_NAME}" \
-                    --network-alias demo-app \
-                    -e API_USER_PHONE \
-                    -e API_USER_PWD \
-                    "${APP_IMAGE}"
-
-                  READY=0
-                  for i in $(seq 1 15); do
-                    if docker exec "${APP_CONTAINER}" python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=2)" >/dev/null 2>&1; then
-                      READY=1
-                      break
-                    fi
-                    sleep 1
-                  done
-                  if [ "${READY}" -ne 1 ]; then
-                    echo "被测网站启动超时！"
-                    docker logs "${APP_CONTAINER}" || true
-                    exit 1
-                  fi
-                  echo "被测网站健康检查通过！"
+                  docker network inspect "${SHARED_NET}" >/dev/null 2>&1 || docker network create "${SHARED_NET}"
+                  docker build -t "${TEST_IMAGE}" -t erp-api-test:latest .
                 '''
             }
         }
 
         stage('冒烟测试') {
             when {
-                expression { (params.MARKER ?: 'smoke') != 'regression' }
+                expression { (params.MARKER ?: 'smoke or regression') != 'regression' }
             }
             steps {
                 sh '''
-                  TEST_CONTAINER="shop-smoke-${BUILD_NUMBER}"
+                  TEST_CONTAINER="erp-smoke-${BUILD_NUMBER}"
+                  TARGET_URL="${BASE_URL:-http://cloudtax-erp-test:5000}"
                   docker rm -f "${TEST_CONTAINER}" 2>/dev/null || true
 
                   TEST_EXIT=0
                   docker run --name "${TEST_CONTAINER}" \
-                    --network "${NET_NAME}" \
-                    -e BASE_URL="http://demo-app:5000" \
+                    --network "${SHARED_NET}" \
+                    -e BASE_URL="${TARGET_URL}" \
                     -e API_USER_PHONE \
                     -e API_USER_PWD \
                     "${TEST_IMAGE}" \
@@ -96,12 +63,13 @@ pipeline {
 
         stage('全量回归') {
             when {
-                expression { (params.MARKER ?: 'smoke') != 'smoke' }
+                expression { (params.MARKER ?: 'smoke or regression') != 'smoke' }
             }
             steps {
                 sh '''
-                  TEST_CONTAINER="shop-reg-${BUILD_NUMBER}"
-                  TARGET_MARKER="${MARKER:-regression}"
+                  TEST_CONTAINER="erp-reg-${BUILD_NUMBER}"
+                  TARGET_URL="${BASE_URL:-http://cloudtax-erp-test:5000}"
+                  TARGET_MARKER="${MARKER:-smoke or regression}"
                   if [ "${TARGET_MARKER}" = "smoke or regression" ]; then
                     RUN_EXPR="regression and not smoke"
                   else
@@ -112,8 +80,8 @@ pipeline {
 
                   TEST_EXIT=0
                   docker run --name "${TEST_CONTAINER}" \
-                    --network "${NET_NAME}" \
-                    -e BASE_URL="http://demo-app:5000" \
+                    --network "${SHARED_NET}" \
+                    -e BASE_URL="${TARGET_URL}" \
                     -e API_USER_PHONE \
                     -e API_USER_PWD \
                     "${TEST_IMAGE}" \
@@ -139,18 +107,14 @@ pipeline {
                 results: [[path: 'report/allure-raw']]
             ])
             archiveArtifacts artifacts: 'report/**', allowEmptyArchive: true
-            sh '''
-              docker rm -f "${APP_CONTAINER}" 2>/dev/null || true
-              docker network rm "${NET_NAME}" 2>/dev/null || true
-              docker rmi -f "${APP_IMAGE}" "${TEST_IMAGE}" 2>/dev/null || true
-            '''
-            echo "本次构建：${currentBuild.currentResult}，耗时 ${currentBuild.durationString}"
+            sh 'docker rmi -f "${TEST_IMAGE}" 2>/dev/null || true'
+            echo "本次测试构建：${currentBuild.currentResult}，耗时 ${currentBuild.durationString}"
         }
         success {
-            echo '测试全部通过，质量门禁放行！'
+            echo '全部财税接口测试通过！'
         }
         failure {
-            echo "存在失败用例，已阻断发布！报告：${env.BUILD_URL}allure"
+            echo "存在失败用例！请查看 Allure 报告：${env.BUILD_URL}allure"
         }
     }
 }
